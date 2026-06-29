@@ -1,0 +1,246 @@
+// Pages/Vendor/VendorLogin.jsx
+import { useState } from "react";
+import { useNavigate, Link } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
+import { FaEye, FaEyeSlash } from "react-icons/fa";
+import axios from "axios";
+import Swal from "sweetalert2";
+import {
+  setVendorDetails,
+  updateVendorToken,
+  setLoading,
+  setError,
+  clearError,
+} from "../redox/authSlice";
+import {
+  clearPersistedCentreId,
+  persistCentreId,
+  resolveCentreIdFromSources,
+} from "../utils/vendorCentre";
+import "../Styles/VendorLogin.css";
+
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "https://novaxcape.onrender.com/api/v1";
+
+const getEntityId = (value) =>
+  value?.id || value?._id || value?.vendorId || value?.touristId || 
+  value?.data?.id || value?.touristCenter?._id || value?.touristCenter?.id;
+
+const VendorLogin = () => {
+  const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const { loading: reduxLoading } = useSelector((state) => state.auth);
+
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoadingState] = useState(false);
+  const [error, setErrorState] = useState("");
+  const [formData, setFormData] = useState({ email: "", password: "" });
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    if (error) setErrorState("");
+    if (reduxLoading) dispatch(clearError());
+  };
+
+  const handlePostLoginFlow = async (user) => {
+    const vendorId = getEntityId(user);
+    console.log("Vendor ID:", vendorId);
+
+    if (!vendorId) {
+      console.warn("No vendor ID found, redirecting to add centre");
+      navigate("/add-centre", { replace: true });
+      return;
+    }
+
+    try {
+      const token =
+        localStorage.getItem("vendorToken") || localStorage.getItem("token");
+      const response = await axios.get(
+        `${API_BASE_URL}/tourist/vendor/${vendorId}`,
+        {
+          headers: {
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        },
+      );
+      const centres =
+        response.data?.data ||
+        response.data?.tourists ||
+        response.data?.centres ||
+        response.data ||
+        [];
+      const centreId = resolveCentreIdFromSources(centres);
+
+      if (centreId) {
+        persistCentreId(centreId);
+        navigate("/vendor/dashboard", { replace: true });
+        return;
+      }
+    } catch (error) {
+      console.warn("Unable to verify vendor centres after login:", error);
+      if (error.response?.status !== 404) {
+        navigate("/vendor/dashboard", { replace: true });
+        return;
+      }
+    }
+
+    navigate("/add-centre", { replace: true });
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+
+    if (!formData.email || !formData.password) {
+      setErrorState("Please fill in all fields");
+      return;
+    }
+
+    setLoadingState(true);
+    setErrorState("");
+    dispatch(setLoading(true));
+    dispatch(clearError());
+
+    try {
+      const response = await axios.post(`${API_BASE_URL}/vendor/login`, {
+        email: formData.email,
+        password: formData.password,
+      });
+
+      console.log("Vendor login response:", response.data);
+
+      const loginData = response.data?.data || response.data;
+      const token = response.data?.token || loginData?.token || loginData?.accessToken;
+      const user = loginData?.user || loginData?.vendor || loginData;
+
+      clearPersistedCentreId();
+
+      if (token) {
+        dispatch(updateVendorToken(token));
+        localStorage.setItem("vendorToken", token);
+      }
+      
+      if (user) {
+        dispatch(setVendorDetails(user));
+        localStorage.setItem("vendorName", user?.centreName || user?.name || "");
+        localStorage.setItem("vendorId", user?.id || user?._id || user?.vendorId || "");
+      }
+
+      localStorage.setItem("vendorEmail", formData.email);
+
+      await Swal.fire({
+        icon: "success",
+        title: "Login Successful",
+        text: "Welcome back!",
+        confirmButtonColor: "#ff6b35",
+        timer: 1500,
+        showConfirmButton: false,
+      });
+
+      // Run post-login checks to determine where to navigate next
+      await handlePostLoginFlow(user);
+      
+    } catch (error) {
+      console.error("Vendor login error:", error.response?.data || error);
+      const errorMessage =
+        error.response?.data?.message || "Login failed. Please try again.";
+      setErrorState(errorMessage);
+      dispatch(setError(errorMessage));
+
+      Swal.fire({
+        icon: "error",
+        title: "Login Failed",
+        text: errorMessage,
+        confirmButtonColor: "#ff6b35",
+      });
+    } finally {
+      setLoadingState(false);
+      dispatch(setLoading(false));
+    }
+  };
+
+  return (
+    <div className="vendor-login-wrapper">
+      <div className="login-container">
+        <div className="login-panel">
+          <img src="/novaxcape/img.png" alt="Vendor Login" />
+        </div>
+        <div className="rightLogin-panel">
+          <h2>Vendor Login</h2>
+
+          {error && (
+            <div
+              className="error-message"
+              style={{
+                color: "red",
+                textAlign: "center",
+                marginBottom: "15px",
+                padding: "10px",
+                backgroundColor: "#fee2e2",
+                borderRadius: "8px",
+              }}
+            >
+              {error}
+            </div>
+          )}
+
+          <form className="vendor-login-form" onSubmit={handleSubmit}>
+            <div className="vendor-login-field">
+              <label>Email</label>
+              <input
+                type="email"
+                name="email"
+                placeholder="Enter your email"
+                value={formData.email}
+                onChange={handleChange}
+                disabled={loading || reduxLoading}
+                required
+              />
+            </div>
+
+            <div className="vendor-login-field">
+              <label>Password</label>
+              <div className="vendor-login-password">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  name="password"
+                  placeholder="Enter your password"
+                  value={formData.password}
+                  onChange={handleChange}
+                  disabled={loading || reduxLoading}
+                  required
+                />
+                <span
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="vendor-login-eye"
+                >
+                  {showPassword ? <FaEyeSlash /> : <FaEye />}
+                </span>
+              </div>
+            </div>
+
+            <div className="forgot-password-row">
+              <Link to="/vendor/forgot-password" className="forgot-link">
+                Forgot Password?
+              </Link>
+            </div>
+
+            <button
+              type="submit"
+              className="signup-btn"
+              disabled={loading || reduxLoading}
+              style={{ opacity: loading || reduxLoading ? 0.7 : 1 }}
+            >
+              {loading || reduxLoading ? "Logging in..." : "Login"}
+            </button>
+          </form>
+
+          <p className="signin-text">
+            Don't have a vendor account? <Link to="/signupvendor">Sign up</Link>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default VendorLogin;
